@@ -20,23 +20,24 @@ class ContentProviderCallHistoryReader(private val contentResolver: ContentResol
 
     override fun readIncomingCalls(sinceEpoch: Long): List<String> {
         val foundCalls = mutableListOf<String>()
-        val cursor = contentResolver.query(
+        contentResolver.query(
             callUri,
             columns,
             whereClause(sinceEpoch),
             null,
             CallLog.Calls.DATE
-        )
-        cursor?.run {
+        )?.use { cursor ->
             val numberIndex = cursor.getColumnIndex(CallLog.Calls.NUMBER)
             val typeIndex = cursor.getColumnIndex(CallLog.Calls.TYPE)
             while (cursor.moveToNext()) {
                 val callType = cursor.getInt(typeIndex)
-                if (callType == CallLog.Calls.INCOMING_TYPE || callType == CallLog.Calls.MISSED_TYPE) {
-                    foundCalls.add(cursor.getString(numberIndex))
+                val number = cursor.getString(numberIndex)
+                if (!number.isNullOrEmpty() &&
+                    (callType == CallLog.Calls.INCOMING_TYPE || callType == CallLog.Calls.MISSED_TYPE)
+                ) {
+                    foundCalls.add(number)
                 }
             }
-            cursor.close()
         }
         return foundCalls
     }

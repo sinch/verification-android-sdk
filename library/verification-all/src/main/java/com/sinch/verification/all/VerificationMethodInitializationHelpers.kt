@@ -1,5 +1,7 @@
 package com.sinch.verification.all
 
+import androidx.activity.ComponentActivity
+import com.sinch.logging.logger
 import com.sinch.verification.all.auto.AutoVerificationMethod
 import com.sinch.verification.all.auto.config.AutoVerificationConfig
 import com.sinch.verification.callout.CalloutVerificationMethod
@@ -68,16 +70,24 @@ private fun CommonVerificationInitializationParameters.asSmsVerification(appHash
         .verificationListener(verificationListener)
         .build()
 
-private fun CommonVerificationInitializationParameters.asFlashcallVerification() =
-    FlashCallVerificationMethod.Builder().config(
-        FlashCallVerificationConfig.Builder()
-            .globalConfig(globalConfig)
-            .withVerificationProperties(verificationInitData)
-            .build()
-    )
+private fun CommonVerificationInitializationParameters.asFlashcallVerification(): Verification {
+    val configBuilder = FlashCallVerificationConfig.Builder()
+        .globalConfig(globalConfig)
+        .withVerificationProperties(verificationInitData)
+        .incomingCallRetrieverEnabled(incomingCallRetrieverEnabled)
+    when (val usedActivity = activity) {
+        null -> Unit
+        is ComponentActivity -> configBuilder.activity(usedActivity)
+        else -> logger().warn(
+            "Flashcall Incoming Call Retriever needs a ComponentActivity (for example AppCompatActivity), " +
+                "got ${usedActivity::class.java.name}. The API will not be used."
+        )
+    }
+    return FlashCallVerificationMethod.Builder().config(configBuilder.build())
         .initializationListener(initiationListener)
         .verificationListener(verificationListener)
         .build()
+}
 
 private fun CommonVerificationInitializationParameters.asCalloutVerification() =
     CalloutVerificationMethod.Builder().config(
@@ -107,6 +117,7 @@ private fun CommonVerificationInitializationParameters.asAutoVerification(appHas
         .globalConfig(globalConfig)
         .withVerificationProperties(verificationInitData)
         .appHash(appHash)
+        .incomingCallRetrieverEnabled(incomingCallRetrieverEnabled)
     activity?.let { configBuilder.activity(it) }
     return AutoVerificationMethod.Builder().config(configBuilder.build())
         .initializationListener(initiationListener)

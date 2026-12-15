@@ -64,6 +64,32 @@ dependencies {
 The latest version of the SDK can be checked
 on [here](https://search.maven.org/search?q=com.sinch.android.sdk.verification).
 
+## Flashcall verification
+
+The number of the incoming flashcall is captured automatically when possible. The user can always type it in and
+pass it to `verification.verify(...)`. The SDK uses every capture method available on the device at the same time:
+
+1. **Google Play services Incoming Call Retriever** (no permissions required). Used when:
+    - the device runs Android 10+ and its Play services supports the API,
+    - Google allows the API for approved apps. Google states that access is restricted and has to be requested per
+      app with the form linked from
+      the [IncomingCallRetrieverClient](https://developers.google.com/android/reference/com/google/android/gms/auth/api/phone/IncomingCallRetrieverClient)
+      reference. The API may work without approval during development, but this is not guaranteed for production,
+    - an `androidx.activity.ComponentActivity` (for example `AppCompatActivity`) is passed with
+      `FlashCallVerificationConfig.Builder.activity(...)` (`AutoVerificationConfig.Builder.activity(...)` for the
+      auto method).
+
+   The user is asked for consent: for the flashcall method before the verification is initiated (initiation waits
+   for the user), for the auto method after initiation, only if flashcall is one of the methods returned. Use
+   `incomingCallRetrieverEnabled(false)` on the config builder to never use the API.
+2. **Call log**, if `android.permission.READ_CALL_LOG` is declared and granted. **The SDK no longer declares this
+   permission** because it is restricted on Google Play. To keep using the call log, add it to your manifest and
+   request it at runtime:
+
+```xml
+<uses-permission android:name="android.permission.READ_CALL_LOG" />
+```
+
 ## Samples
 
 A repository with fully functional samples is available

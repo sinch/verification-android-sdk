@@ -65,4 +65,21 @@ class ContentProviderCallHistoryTests {
         assertTrue(listOf(historyNum2, historyNum3) == foundCalls)
     }
 
+    @Test
+    fun testReaderSkipsCallsWithoutNumber() {
+        val initialDate = Date()
+        RoboCursor().apply {
+            setResults(
+                arrayOf(
+                    arrayOf(initialDate.time - 2, null, CallLog.Calls.MISSED_TYPE),
+                    arrayOf(initialDate.time - 1, historyNum3, CallLog.Calls.INCOMING_TYPE)
+                )
+            )
+            setColumnNames(listOf(CallLog.Calls.DATE, CallLog.Calls.NUMBER, CallLog.Calls.TYPE))
+        }.let { contentResolverShadow.setCursor(it) }
+        val foundCalls =
+            ContentProviderCallHistoryReader(context.contentResolver).readIncomingCalls(initialDate.time - 1000)
+        assertTrue(listOf(historyNum3) == foundCalls)
+    }
+
 }

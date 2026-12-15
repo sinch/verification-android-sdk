@@ -19,7 +19,8 @@ class AutoVerificationConfig internal constructor(
     custom: String? = null,
     reference: String? = null,
     val appHash: String? = null,
-    activity: Activity? = null
+    activity: Activity? = null,
+    val incomingCallRetrieverEnabled: Boolean = true
 ) : VerificationMethodConfig<AutoVerificationService>(
     globalConfig = globalConfig,
     number = number,
@@ -58,6 +59,7 @@ class AutoVerificationConfig internal constructor(
         private lateinit var globalConfig: GlobalConfig
         private var appHash: String? = null
         private var activity: Activity? = null
+        private var incomingCallRetrieverEnabled: Boolean = true
 
         /**
          * Builds [AutoVerificationConfig] instance.
@@ -71,7 +73,8 @@ class AutoVerificationConfig internal constructor(
                 custom = custom,
                 reference = reference,
                 appHash = appHash,
-                activity = activity
+                activity = activity,
+                incomingCallRetrieverEnabled = incomingCallRetrieverEnabled
             )
 
         /**
@@ -133,6 +136,11 @@ class AutoVerificationConfig internal constructor(
         override fun activity(activity: Activity): AutoVerificationConfigCreator = apply {
             this.activity = activity
         }
+
+        override fun incomingCallRetrieverEnabled(enabled: Boolean): AutoVerificationConfigCreator =
+            apply {
+                this.incomingCallRetrieverEnabled = enabled
+            }
 
         override fun skipLocalInitialization(): AutoVerificationConfigCreator {
             throw UnsupportedOperationException(

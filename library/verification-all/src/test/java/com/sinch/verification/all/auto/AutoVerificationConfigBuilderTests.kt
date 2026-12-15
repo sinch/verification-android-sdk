@@ -124,6 +124,25 @@ class AutoVerificationConfigTests {
         )
     }
 
+    @Test
+    fun testIncomingCallRetrieverEnabledByDefault() {
+        val config = AutoVerificationConfig.Builder.instance
+            .globalConfig(globalConfig)
+            .number(testNumber)
+            .build()
+        Assert.assertTrue(config.incomingCallRetrieverEnabled)
+    }
+
+    @Test
+    fun testIncomingCallRetrieverCanBeDisabled() {
+        val config = AutoVerificationConfig.Builder.instance
+            .globalConfig(globalConfig)
+            .number(testNumber)
+            .incomingCallRetrieverEnabled(false)
+            .build()
+        Assert.assertFalse(config.incomingCallRetrieverEnabled)
+    }
+
     private fun checkConfigFieldsMatches(
         config1: AutoVerificationConfig,
         config2: AutoVerificationConfig
@@ -134,6 +153,7 @@ class AutoVerificationConfigTests {
         Assert.assertEquals(config1.reference, config2.reference)
         Assert.assertEquals(config1.acceptedLanguages, config2.acceptedLanguages)
         Assert.assertEquals(config1.number, config2.number)
+        Assert.assertEquals(config1.incomingCallRetrieverEnabled, config2.incomingCallRetrieverEnabled)
     }
 
 }

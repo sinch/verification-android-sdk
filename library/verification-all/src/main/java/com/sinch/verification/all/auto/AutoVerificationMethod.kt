@@ -20,6 +20,7 @@ import com.sinch.verification.core.internal.VerificationMethodType
 import com.sinch.verification.core.internal.VerificationState
 import com.sinch.verification.core.internal.VerificationStateStatus
 import com.sinch.verification.core.internal.error.VerificationException
+import com.sinch.verification.core.internal.utils.ActivityTracker
 import com.sinch.verification.core.internal.utils.enqueue
 import com.sinch.verification.core.verification.VerificationApiCallback
 import com.sinch.verification.core.verification.model.VerificationSourceType
@@ -32,6 +33,7 @@ import com.sinch.verification.seamless.digitalcredential.DigitalCredentialVerifi
 import com.sinch.verification.seamless.initialization.SeamlessInitializationDetails
 import com.sinch.verification.sms.initialization.SmsOptions
 import com.sinch.verification.utils.MAX_TIMEOUT
+import java.util.Date
 
 typealias EmptyAutoInitializationListener = EmptyInitializationListener<AutoInitializationResponseData>
 typealias SimpleInitializationAutoApiCallback = InitiationApiCallback<AutoInitializationResponseData>
@@ -61,8 +63,15 @@ class AutoVerificationMethod private constructor(
     private var autoInitializationResponseData: AutoInitializationResponseData? = null
     private var currentVerificationMethod: VerificationMethodType? = null
     private var seamlessStrategy: SeamlessVerificationStrategy? = null
+    private var initiationStartDate = Date()
+
+    /** Follows the config activity across configuration changes while the verification runs. */
+    private var activityTracker: ActivityTracker? = null
 
     override fun onInitiate() {
+        initiationStartDate = Date()
+        activityTracker?.stop()
+        activityTracker = config.activityContext?.let { ActivityTracker(it).apply { start() } }
         logger.info("onInitiate called with requestData: $requestData")
         verificationService.initializeVerification(requestData)
             .enqueue(
@@ -88,7 +97,10 @@ class AutoVerificationMethod private constructor(
                 interceptionTimeout = Long.MAX_TIMEOUT,
                 subCodeInterceptionListener = this,
                 autoCodeInterceptionListener = this,
-                verificationListener = verificationListener
+                verificationListener = verificationListener,
+                activityTracker = activityTracker,
+                incomingCallRetrieverEnabled = config.incomingCallRetrieverEnabled,
+                initiationStartDate = initiationStartDate
             )
         }
         codeInterceptor?.start()
@@ -221,12 +233,19 @@ class AutoVerificationMethod private constructor(
     override fun stop() {
         seamlessStrategy?.stop()
         super.stop()
+        stopActivityTracking()
+    }
+
+    private fun stopActivityTracking() {
+        activityTracker?.stop()
+        activityTracker = null
     }
 
     override fun update(newState: VerificationState) {
         super.update(newState)
         if (newState.isVerificationProcessFinished) {
             seamlessStrategy?.stop()
+            stopActivityTracking()
         }
     }
 

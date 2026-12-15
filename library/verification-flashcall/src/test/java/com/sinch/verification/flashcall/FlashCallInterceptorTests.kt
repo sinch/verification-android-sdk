@@ -1,50 +1,40 @@
 package com.sinch.verification.flashcall
 
-import android.app.Application
-import android.content.Context
 import android.os.Build
-import android.provider.CallLog
-import android.telephony.TelephonyManager
-import androidx.test.core.app.ApplicationProvider
+import android.os.Looper
 import com.sinch.verification.core.internal.error.CodeInterceptionException
 import com.sinch.verification.core.verification.interceptor.CodeInterceptionListener
 import com.sinch.verification.core.verification.interceptor.CodeInterceptionTimeoutException
 import com.sinch.verification.core.verification.model.VerificationSourceType
-import com.sinch.verification.flashcall.CallHistory.historyNum2
 import com.sinch.verification.flashcall.CliTemplates.correctNumber1
-import com.sinch.verification.flashcall.verification.callhistory.ContentProviderCallHistoryReader
+import com.sinch.verification.flashcall.verification.interceptor.CodeInterceptionState
+import com.sinch.verification.flashcall.verification.interceptor.FlashCallInterceptionStrategy
 import com.sinch.verification.flashcall.verification.interceptor.FlashCallInterceptor
 import com.sinch.verification.flashcall.verification.matcher.FlashCallPatternMatcher
 import com.sinch.verification.utils.MAX_TIMEOUT
 import io.mockk.MockKAnnotations
 import io.mockk.impl.annotations.MockK
 import io.mockk.verify
-import java.util.Date
-import java.util.concurrent.TimeUnit
+import java.time.Duration
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-
-@RunWith(
-    RobolectricTestRunner::class
-)
+@RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.O_MR1])
 class FlashCallInterceptorTests {
 
-    private val context = ApplicationProvider.getApplicationContext<Application>()
-    private val telephonyManager =
-        Shadows.shadowOf(context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager)
-    private val contentResolverShadow =
-        Shadows.shadowOf(context.contentResolver)
-
     @MockK(relaxed = true)
     lateinit var mockedInterceptionListener: CodeInterceptionListener
+
+    private val retrieverStrategy = FakeInterceptionStrategy(VerificationSourceType.INTERCEPTION)
+    private val callLogStrategy = FakeInterceptionStrategy(VerificationSourceType.LOG)
 
     @Before
     fun setUp() {
@@ -52,128 +42,132 @@ class FlashCallInterceptorTests {
     }
 
     @Test
-    fun testListenerNotifiedAboutCorrectNumber() {
-        createInterceptor().apply {
-            start()
-        }
-        telephonyManager.setCallState(TelephonyManager.CALL_STATE_RINGING, correctNumber1)
-        verify(exactly = 1) { mockedInterceptionListener.onCodeIntercepted(correctNumber1) }
-        verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionStopped() }
+    fun testAllStrategiesStartedTogether() {
+        createInterceptor().start()
+        assertEquals(1, retrieverStrategy.startCount)
+        assertEquals(1, callLogStrategy.startCount)
     }
 
     @Test
-    fun testListenerNotifiedAboutCorrectNumberFromLog() {
-        val interceptor = createInterceptor()
-        ContentProviderCallHistoryTests.insertMockedHistory(
-            contentResolverShadow,
-            System.currentTimeMillis()
-        )
-        interceptor.start()
+    fun testListenerNotifiedAboutCorrectNumberWithStrategySource() {
+        val interceptor = createInterceptor().apply { start() }
+        callLogStrategy.deliverIncomingCall(correctNumber1)
         verify(exactly = 1) {
-            mockedInterceptionListener.onCodeIntercepted(
-                historyNum2,
-                VerificationSourceType.LOG
-            )
+            mockedInterceptionListener.onCodeIntercepted(correctNumber1, VerificationSourceType.LOG)
         }
-        verify(exactly = 0) {
-            mockedInterceptionListener.onCodeIntercepted(
-                historyNum2,
-                VerificationSourceType.INTERCEPTION
-            )
-        }
-        assertTrue(contentResolverShadow.getContentObservers(CallLog.Calls.CONTENT_URI).isEmpty())
         verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionStopped() }
+        assertEquals(CodeInterceptionState.NORMAL, interceptor.codeInterceptionState)
     }
 
     @Test
-    fun testContentObserverRegisterAndUnregistered() {
-        val interceptor = createInterceptor()
-        interceptor.start()
-        assertTrue(
-            contentResolverShadow.getContentObservers(CallLog.Calls.CONTENT_URI).isNotEmpty()
-        )
-        interceptor.stop()
-        assertTrue(contentResolverShadow.getContentObservers(CallLog.Calls.CONTENT_URI).isEmpty())
+    fun testAllStrategiesStoppedAfterInterception() {
+        createInterceptor().start()
+        retrieverStrategy.deliverIncomingCall(correctNumber1)
+        assertEquals(1, retrieverStrategy.stopCount)
+        assertEquals(1, callLogStrategy.stopCount)
+    }
+
+    @Test
+    fun testSecondStrategyNotStartedWhenFirstCapturesSynchronously() {
+        val synchronousStrategy = object : FlashCallInterceptionStrategy {
+            override fun start(callback: FlashCallInterceptionStrategy.Callback) =
+                callback.onIncomingCall(correctNumber1, VerificationSourceType.LOG)
+
+            override fun stop() = Unit
+        }
+        createInterceptor(strategies = listOf(synchronousStrategy, callLogStrategy)).start()
+        verify(exactly = 1) { mockedInterceptionListener.onCodeIntercepted(correctNumber1, any()) }
+        assertEquals(0, callLogStrategy.startCount)
     }
 
     @Test
     fun testListenerNotNotifiedAboutWrongNumber() {
-        createInterceptor().apply {
-            start()
-        }
-        telephonyManager.setCallState(TelephonyManager.CALL_STATE_RINGING, "+48000")
-        verify(exactly = 0) { mockedInterceptionListener.onCodeIntercepted(any()) }
+        createInterceptor().start()
+        retrieverStrategy.deliverIncomingCall("+48000")
+        verify(exactly = 0) { mockedInterceptionListener.onCodeIntercepted(any(), any()) }
         verify(exactly = 0) { mockedInterceptionListener.onCodeInterceptionStopped() }
     }
 
     @Test
-    fun testListenerNotifiedWhenInitialStateNotIdle() {
-        telephonyManager.setCallState(TelephonyManager.CALL_STATE_OFFHOOK)
-        createInterceptor().apply {
-            start()
+    fun testStrategyFailureDoesNotFailVerification() {
+        createInterceptor().start()
+        retrieverStrategy.fail(CodeInterceptionException("consent denied"))
+        verify(exactly = 0) { mockedInterceptionListener.onCodeInterceptionError(any()) }
+        verify(exactly = 0) { mockedInterceptionListener.onCodeInterceptionStopped() }
+        callLogStrategy.deliverIncomingCall(correctNumber1)
+        verify(exactly = 1) {
+            mockedInterceptionListener.onCodeIntercepted(correctNumber1, VerificationSourceType.LOG)
         }
-        telephonyManager.setCallState(TelephonyManager.CALL_STATE_RINGING, correctNumber1)
-        verify(exactly = 1) { mockedInterceptionListener.onCodeIntercepted(correctNumber1) }
-        verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionStopped() }
     }
 
     @Test
-    fun testListenerNotifiedWhenAlreadyRinging() {
-        telephonyManager.setCallState(TelephonyManager.CALL_STATE_RINGING, correctNumber1)
-        createInterceptor().apply {
-            start()
-        }
-        verify(exactly = 1) { mockedInterceptionListener.onCodeIntercepted(correctNumber1) }
+    fun testWasObservingCallsWhenStrategyActiveUntilStop() {
+        val interceptor = createInterceptor().apply { start() }
+        retrieverStrategy.fail()
+        interceptor.stop()
+        assertTrue(interceptor.wasObservingCalls)
+    }
+
+    @Test
+    fun testNotObservingCallsWhenAllStrategiesFailed() {
+        val interceptor = createInterceptor().apply { start() }
+        retrieverStrategy.fail()
+        callLogStrategy.fail()
+        interceptor.stop()
+        assertFalse(interceptor.wasObservingCalls)
+        assertEquals(CodeInterceptionState.NONE, interceptor.codeInterceptionState)
+    }
+
+    @Test
+    fun testNoStrategiesStillTimesOut() {
+        val exampleTimeout = 1000L
+        val interceptor = createInterceptor(
+            strategies = emptyList(),
+            interceptionTimeout = exampleTimeout,
+            reportTimeout = exampleTimeout
+        ).apply { start() }
+        idleMainLooper(exampleTimeout + 10)
+        verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionError(any<CodeInterceptionTimeoutException>()) }
         verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionStopped() }
+        assertFalse(interceptor.wasObservingCalls)
     }
 
     @Test
     fun testListenerNotifiedAboutTimeout() {
         val exampleTimeout = 1000L
-        createInterceptor(interceptionTimeout = exampleTimeout).apply {
-            start()
-        }
-        Robolectric.getForegroundThreadScheduler()
-            .advanceBy(exampleTimeout + 10, TimeUnit.MILLISECONDS)
-        verify(exactly = 0) { mockedInterceptionListener.onCodeIntercepted(any()) }
+        createInterceptor(interceptionTimeout = exampleTimeout).start()
+        idleMainLooper(exampleTimeout + 10)
+        verify(exactly = 0) { mockedInterceptionListener.onCodeIntercepted(any(), any()) }
         verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionError(any<CodeInterceptionTimeoutException>()) }
     }
 
     @Test
-    fun testLateCallListenerNotifications() {
+    fun testLateCallIsRecordedButNotPassedToListener() {
+        val exampleTimeout = 1000L
+        val interceptor = createInterceptor(
+            interceptionTimeout = exampleTimeout,
+            reportTimeout = exampleTimeout * 2
+        ).apply { start() }
+        idleMainLooper(exampleTimeout + 10)
+        verify(exactly = 0) { mockedInterceptionListener.onCodeInterceptionStopped() }
+        callLogStrategy.deliverIncomingCall(correctNumber1)
+        verify(exactly = 0) { mockedInterceptionListener.onCodeIntercepted(any(), any()) }
+        verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionStopped() }
+        assertEquals(CodeInterceptionState.LATE, interceptor.codeInterceptionState)
+    }
+
+    @Test
+    fun testStoppedAfterReportTimeout() {
         val exampleTimeout = 1000L
         createInterceptor(
             interceptionTimeout = exampleTimeout,
             reportTimeout = exampleTimeout + 1000L
-        ).apply {
-            start()
-        }
-        Robolectric.getForegroundThreadScheduler()
-            .advanceBy(exampleTimeout + 10, TimeUnit.MILLISECONDS)
-        verify(exactly = 0) { mockedInterceptionListener.onCodeIntercepted(any()) }
-        verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionError(any<CodeInterceptionTimeoutException>()) }
+        ).start()
+        idleMainLooper(exampleTimeout + 10)
         verify(exactly = 0) { mockedInterceptionListener.onCodeInterceptionStopped() }
-        Robolectric.getForegroundThreadScheduler()
-            .advanceBy(exampleTimeout + 1000, TimeUnit.MILLISECONDS)
+        idleMainLooper(1000)
         verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionStopped() }
-    }
-
-    @Test
-    fun testListenerNotNotifiedAboutCallsBetweenInterceptionAndReportTimeouts() {
-        val exampleTimeout = 1000L
-        createInterceptor(
-            interceptionTimeout = exampleTimeout,
-            reportTimeout = exampleTimeout * 2
-        ).apply {
-            start()
-        }
-        Robolectric.getForegroundThreadScheduler()
-            .advanceBy(exampleTimeout + 10, TimeUnit.MILLISECONDS)
-        telephonyManager.setCallState(TelephonyManager.CALL_STATE_RINGING, correctNumber1)
-        verify(exactly = 0) { mockedInterceptionListener.onCodeIntercepted(any()) }
-        Robolectric.getForegroundThreadScheduler()
-            .advanceBy(exampleTimeout, TimeUnit.MILLISECONDS)
-        verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionStopped() }
+        assertEquals(1, callLogStrategy.stopCount)
     }
 
     @Test(expected = CodeInterceptionException::class)
@@ -183,45 +177,28 @@ class FlashCallInterceptorTests {
     }
 
     @Test
-    fun testNotificationsWhenReportAndInterceptionTimeoutSame() {
-        createInterceptor()
-        val exampleTimeout = 1000L
-        createInterceptor(
-            interceptionTimeout = exampleTimeout,
-            reportTimeout = exampleTimeout
-        ).apply {
-            start()
-        }
-        Robolectric.getForegroundThreadScheduler()
-            .advanceBy(exampleTimeout, TimeUnit.MILLISECONDS)
-        verify(exactly = 0) { mockedInterceptionListener.onCodeIntercepted(any()) }
-        verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionError(any<CodeInterceptionTimeoutException>()) }
-        verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionStopped() }
-    }
-
-    @Test
     fun testListenerNotNotifiedWhenStopped() {
         createInterceptor().apply {
             start()
             stop()
         }
-        telephonyManager.setCallState(TelephonyManager.CALL_STATE_RINGING, correctNumber1)
-        verify(exactly = 0) { mockedInterceptionListener.onCodeIntercepted(correctNumber1) }
+        retrieverStrategy.deliverIncomingCall(correctNumber1)
+        verify(exactly = 0) { mockedInterceptionListener.onCodeIntercepted(any(), any()) }
         verify(exactly = 1) { mockedInterceptionListener.onCodeInterceptionStopped() }
     }
 
+    private fun idleMainLooper(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
     private fun createInterceptor(
+        strategies: List<FlashCallInterceptionStrategy> = listOf(retrieverStrategy, callLogStrategy),
         template: String = CliTemplates.template1,
         interceptionTimeout: Long = Long.MAX_TIMEOUT,
-        reportTimeout: Long = interceptionTimeout + 15000,
-        callHistoryStartDate: Date = Date(System.currentTimeMillis())
+        reportTimeout: Long = interceptionTimeout + 15000
     ): FlashCallInterceptor = FlashCallInterceptor(
-        context = context,
         flashCallPatternMatcher = FlashCallPatternMatcher(template),
+        strategies = strategies,
         interceptionTimeout = interceptionTimeout,
         reportTimeout = reportTimeout,
-        interceptionListener = mockedInterceptionListener,
-        callHistoryReader = ContentProviderCallHistoryReader(context.contentResolver),
-        callHistoryStartDate = callHistoryStartDate
+        interceptionListener = mockedInterceptionListener
     )
 }

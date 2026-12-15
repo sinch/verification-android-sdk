@@ -45,7 +45,7 @@ class VerificationSampleApp : Application() {
         if (BuildConfig.BUGFENDER_APP_KEY.isEmpty()) {
             return
         }
-        Bugfender.init(this, BuildConfig.BUGFENDER_APP_KEY, BuildConfig.DEBUG)
+        Bugfender.init(this, BuildConfig.BUGFENDER_APP_KEY, false)
         Bugfender.enableCrashReporting()
     }
 

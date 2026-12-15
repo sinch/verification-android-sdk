@@ -16,12 +16,16 @@ import com.sinch.verification.core.verification.response.VerificationListener
  * @property verificationInitData Initialization data reference.
  * @property initiationListener Initialization process listener reference.
  * @property verificationListener Verification process listener reference.
- * @property activity Activity required for the seamless v2 digital credential picker UI. Only needed when v2 responses are expected.
+ * @property activity Activity used for UI driven flows: the seamless v2 digital credential picker and the flashcall
+ * Incoming Call Retriever consent screen (requires an `androidx.activity.ComponentActivity`).
+ * @property incomingCallRetrieverEnabled Whether the flashcall and auto methods may use the Google Play services
+ * Incoming Call Retriever API (enabled by default).
  */
-class CommonVerificationInitializationParameters(
+class CommonVerificationInitializationParameters @JvmOverloads constructor(
     val globalConfig: GlobalConfig,
     val verificationInitData: VerificationInitData,
     val initiationListener: InitiationListener<InitiationResponseData> = EmptyInitializationListener(),
     val verificationListener: VerificationListener = EmptyVerificationListener(),
-    val activity: Activity? = null
+    val activity: Activity? = null,
+    val incomingCallRetrieverEnabled: Boolean = true
 )

@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <!--
+    READ_CALL_LOG is intentionally not declared here. It is a Play restricted permission, so it is
+    opt-in: apps that want the call log fallback of flashcall verification declare it themselves.
+    -->
     <uses-permission android:name="android.permission.INTERNET" />
 </manifest>

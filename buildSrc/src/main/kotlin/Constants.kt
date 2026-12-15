@@ -32,7 +32,7 @@ object Versions {
     const val nmcp = "1.2.0"
 
     const val playAuth = "21.2.0"
-    const val playAuthPhone = "18.1.0"
+    const val playAuthPhone = "18.3.0"
 
     const val bugfender = "3.1.1"
 
